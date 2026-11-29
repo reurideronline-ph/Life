@@ -3,7 +3,7 @@
   'use strict';
 
   const API = (window.LOTTO_CONFIG && window.LOTTO_CONFIG.API_URL) || '';
-  const GAME_ORDER = ['658', '655', '649', '645'];
+  const GAME_ORDER = ['658', '655', '649', '645', '642'];
   const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const $ = (s) => document.querySelector(s);
 
