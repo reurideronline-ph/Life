@@ -50,7 +50,7 @@
 
   function sourceTag(p) {
     if (!p) return '';
-    if (p.source === 'MUSE') return '<span class="tag muse">Muse Spark</span>';
+    if (p.source === 'MUSE') return '<span class="tag muse">Muse (old)</span>';
     if (p.source === 'BACKTEST') return '<span class="tag">Backtest</span>';
     return '<span class="tag algo">Algorithm</span>';
   }
@@ -103,7 +103,6 @@
   function render() {
     const d = state.data;
     if (!d) return;
-    $('#model-name').textContent = d.muse ? d.model : 'Muse Spark 1.3 (not configured)';
     $('#updated').textContent = 'Updated ' + d.updatedAt;
     renderTabs();
     const g = d.games.find((x) => x.code === state.active) || d.games[0];
@@ -119,15 +118,27 @@
         balls(n.picks, { big: true, pick: true }) +
         (n.algoPicks && n.algoPicks.join() !== n.picks.join()
           ? '<div class="row"><span class="label">Algorithm top-6</span>' + balls(n.algoPicks, { mini: true }) + '</div>' : '') +
-        '<div class="row"><span class="label">Weights</span><span class="chips">' +
-        (n.weights ? '<span class="chip">freq<em>' + Math.round(n.weights.wFrequency * 100) + '%</em></span>' +
+        lagNextHtml(g.nextLag, st.randomMatchPct) +
+        (n.weights && n.weights.mode === 'frequency'
+          ? '<div class="row"><span class="label">Algorithm</span><span class="tag winner">Frequency model</span><span class="legend">times drawn in ' +
+            n.weights.draws + ' draws: ' + n.picks.map((x, i) => pad(x) + ' ×' + (n.weights.counts || [])[i]).join(' · ') + '</span></div>' : '') +
+        (n.weights && n.weights.mode === 'winner'
+          ? '<div class="row"><span class="label">Algorithm</span><span class="tag winner">Winner algo</span><span class="legend">best possible hits in ' +
+            n.weights.winnerWins + ' of the last ' + n.weights.winnerOf + ' draws</span></div>' : '') +
+        '<div class="row"><span class="label">' + (n.weights && n.weights.mode === 'manual' ? 'Your settings' : 'Weights') + '</span><span class="chips">' +
+        (n.weights && n.weights.mode === 'frequency' ? '<span class="chip">frequency<em>100%</em></span>' +
+          (n.weights.excludeLast ? '<span class="chip">skips last<em>' + n.weights.excludeLast + ' draw' + (n.weights.excludeLast > 1 ? 's' : '') + '</em></span>' : '') :
+        n.weights ? '<span class="chip">freq<em>' + Math.round(n.weights.wFrequency * 100) + '%</em></span>' +
           '<span class="chip">overdue<em>' + Math.round(n.weights.wOverdue * 100) + '%</em></span>' +
           '<span class="chip">recent<em>' + Math.round(n.weights.wRecent * 100) + '%</em></span>' +
-          '<span class="chip">window<em>' + n.weights.window + '</em></span><span class="chip">cap<em>' + n.weights.cap + '×</em></span>' : '') +
+          '<span class="chip">window<em>' + n.weights.window + '</em></span><span class="chip">cap<em>' + n.weights.cap + '×</em></span>' +
+          (n.weights.excludeLast ? '<span class="chip">skips last<em>' + n.weights.excludeLast + ' draw' + (n.weights.excludeLast > 1 ? 's' : '') + '</em></span>' : '') : '') +
         '</span></div>' +
         (n.rationale ? '<div class="rationale">' + esc(n.rationale) + '</div>' : '') +
         (n.confidence ? '<div class="confidence">' + esc(n.confidence) + '</div>' : '') +
-        '<div class="confidence">Generated ' + esc(n.createdAt) + ' · ' + esc(n.model) + '</div>'
+        '<div class="confidence">Generated ' + esc(n.createdAt) + ' · ' + esc(n.model) + '</div>' +
+        (g.settingsChanged ? '<div class="notice">Your Algo sheet settings changed since this projection was made — run the pipeline to recompute.</div>' : '') +
+        (g.settingsWarnings && g.settingsWarnings.length ? '<div class="notice">⚠ ' + esc(g.settingsWarnings.join(' ')) + '</div>' : '')
         : '<p class="muted">No pending projection — run the pipeline.</p>') +
       '</section>';
 
@@ -143,6 +154,7 @@
         '<div class="row"><span class="label">Actual</span>' + balls(le.actual, { pick: true }) + '</div>' +
         (le.algoMatchPct != null && le.source === 'MUSE'
           ? '<div class="legend">Algorithm-only top-6 would have matched ' + le.algoMatched + '/6 (' + pct(le.algoMatchPct) + ')</div>' : '') +
+        lagLastHtml(g.lastLag) +
         '</div>'
         : '<p class="muted">Nothing evaluated yet.</p>') +
       '</section>';
@@ -152,6 +164,7 @@
       kpi(pct(st.live.avgMatchPct), 'Live avg % matched (' + st.live.count + ' draws)') +
       kpi(pct(st.backtest.avgMatchPct), 'Backtest avg % matched (' + st.backtest.count + ' draws)') +
       kpi(pct(st.randomMatchPct), 'Random baseline') +
+      kpi(st.lag && st.lag.count ? pct(st.lag.avgMatchPct) : '—', 'Re-used #2–#4 live avg (' + (st.lag ? st.lag.count : 0) + ' picks)') +
       kpi(st.live.twoPlus + st.backtest.twoPlus, 'Draws with 2+ numbers hit') +
       '</div><div class="chart" style="margin-top:16px">' + chart(g.history, st.randomMatchPct) + '</div>' +
       '<div class="legend">Green = live projection with a hit · dark blue = seeded backtest · dashed = random baseline. Last 40 evaluated draws.</div></section>';
@@ -171,9 +184,86 @@
     const side = '<section class="card span-4"><h2>Latest results</h2><table><tbody>' + recent + '</tbody></table>' +
       '<h2 style="margin-top:18px">Hottest (hits)</h2><div class="chips">' + g.hottest.map((x) => '<span class="chip">' + pad(x.n) + '<em>' + x.v + '</em></span>').join('') + '</div>' +
       '<h2 style="margin-top:14px">Most overdue (gap ÷ avg gap)</h2><div class="chips">' + g.mostOverdue.map((x) => '<span class="chip">' + pad(x.n) + '<em>' + x.v + '×</em></span>').join('') + '</div>' +
+      crossHitsHtml(g.crossHits) +
       '<p class="legend" style="margin-top:14px">Settings updated ' + esc(g.settings.updatedAt) + ' by ' + esc(g.settings.updatedBy) + '</p></section>';
 
-    $('#app').innerHTML = '<div class="grid">' + nextCard + lastCard + kpis + histCard + side + '</div>';
+    $('#app').innerHTML = '<div class="grid">' + nextCard + lastCard + kpis + winnerCard(g) + histCard + side + '</div>';
+    const xt = $('#xhits-toggle');
+    if (xt) xt.addEventListener('click', () => { state.xAll = !state.xAll; render(); });
+  }
+
+  function winnerCard(g) {
+    const w = g.winnerAlgo;
+    if (!w) return '<section class="card span-12"><h2>Winner algo</h2><p class="muted">Not computed yet: run the pipeline or <code>buildWinnerAlgo</code>.</p></section>';
+    const pc = (v) => Math.round(v * 100) + '%';
+    const L = w.last30, nw = g.next && g.next.weights;
+    const following = nw && nw.mode === 'manual'
+      ? '<div class="winner-now legend">The next projection uses <b>your settings</b> from the Algo sheet. This table shows which settings would have caught each past draw; use it as a guide when you edit them.</div>'
+      : nw && nw.mode === 'winner'
+      ? '<div class="winner-now"><span class="tag winner">Next projection follows</span> <b>freq ' + pc(nw.wFrequency) + ' · overdue ' + pc(nw.wOverdue) +
+        ' · recent ' + pc(nw.wRecent) + ' · window ' + nw.window + ' · cap ' + nw.cap + '</b> <span class="legend">— the best possible on ' +
+        nw.winnerWins + ' of the last ' + nw.winnerOf + ' draws</span></div>'
+      : nw && nw.mode === 'frequency'
+        ? '<div class="winner-now legend">The next projection follows the <b>Frequency model</b> (ALGO_MODE=frequency); this table is for reference.</div>'
+        : '';
+    const rows = w.recent.map((r) =>
+      '<tr><td>' + esc(r.date) + '</td><td>' + balls(r.numbers.slice().sort((a, b) => a - b), { mini: true }) + '</td>' +
+      '<td class="num"><span class="hits h' + Math.max(r.bestHits, 3) + '">' + r.bestHits + '/6</span></td>' +
+      '<td class="num">' + pc(r.wFrequency) + '</td><td class="num">' + pc(r.wOverdue) + '</td><td class="num">' + pc(r.wRecent) + '</td>' +
+      '<td class="num">' + r.window + '</td><td class="num">' + r.cap + '×</td><td class="num">' + r.ties + '</td>' +
+      '<td class="num ranks">' + r.ranks.map((k) => '<span class="' + (k <= 6 ? 'rk-top' : k <= 12 ? 'rk-near' : '') + '">' + k + '</span>').join(' ') +
+      (r.excluded.length ? ' <span class="legend" title="Drawn in the previous draw, so skipped by your rule">(skipped: ' + r.excluded.map(pad).join(', ') + ')</span>' : '') + '</td></tr>').join('');
+    return '<section class="card span-12"><h2>Winner algo — the settings that would have caught each draw</h2>' + following +
+      '<p class="legend">Over the last ' + L.draws + ' draws the best possible was ' + L.avgBestHits + ' hits/draw on average. The winning settings moved around: ' +
+      'frequency ' + pc(L.rangeFrequency[0]) + '–' + pc(L.rangeFrequency[1]) + ', overdue ' + pc(L.rangeOverdue[0]) + '–' + pc(L.rangeOverdue[1]) +
+      ', recent ' + pc(L.rangeRecent[0]) + '–' + pc(L.rangeRecent[1]) + '. Each row shows the tied setting closest to the current one.</p>' +
+      '<div style="overflow-x:auto"><table class="wtable"><thead><tr><th>Draw</th><th>Winning numbers</th><th>Best hits</th><th>wFrequency</th><th>wOverdue</th><th>wRecent</th>' +
+      '<th>Window</th><th>Cap</th><th>Settings tied</th><th>Where the winners ranked (current settings)</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="legend">Ranks: 1 = highest score. <span class="rk-top">1–6</span> would have been picked, <span class="rk-near">7–12</span> just missed. Full list in the WinnerAlgo sheet.</p></section>';
+  }
+
+  function lagNextHtml(list, rand) {
+    if (!list || !list.length) return '';
+    return '<div class="lagbox"><div class="lag-title">Also projected — re-used from the best past look-backs</div>' +
+      list.map((p) => {
+        const w = p.weights || {};
+        return '<div class="lagrow"><span class="slot">#' + p.slot + '</span>' + balls(p.picks, { mini: true, pick: true }) +
+          '<span class="lagmeta">from <b>' + esc(w.sourceDate || '') + '</b> · ' + esc(w.lag) + ' draws / <b>+' + esc(w.days) + ' days</b>' +
+          ' · past avg <b>' + pct(w.pastMatchPct) + '</b> vs random ' + pct(rand) + '</span></div>';
+      }).join('') + '</div>';
+  }
+
+  function lagLastHtml(list) {
+    if (!list || !list.length) return '';
+    return '<div class="lagbox"><div class="lag-title">Re-used projections for this draw</div>' +
+      list.map((p) => '<div class="lagrow"><span class="slot">#' + p.slot + '</span>' + balls(p.picks, { mini: true, actual: p.actual }) +
+        '<span class="lagmeta"><b class="' + (p.matched ? 'pct-hit' : 'pct-0') + '">' + p.matched + '/6 · ' + pct(p.matchPct) + '</b> · +' +
+        esc((p.weights || {}).days) + ' days</span></div>').join('') + '</div>';
+  }
+
+  function gapText(d) {
+    if (d === 0) return '<span class="gap zero" title="The draw the projection was made for">0</span>';
+    return '<span class="gap ' + (d > 0 ? 'pos' : 'neg') + '" title="' + (d > 0 ? 'Matching draw came after the projected date' : 'Matching draw came before the projected date') + '">' + (d > 0 ? '+' : '−') + Math.abs(d) + '</span>';
+  }
+
+  function crossHitsHtml(x) {
+    if (!x) return '';
+    const head = '<h2 style="margin-top:18px">Projections that hit 4–6 (any date)</h2>' +
+      '<p class="legend">' + x.total + ' match' + (x.total === 1 ? '' : 'es') + ': ' + x.six + '× six · ' + x.five + '× five · ' + x.four + '× four. ' +
+      'Gap = draw date − projected date (days).</p>';
+    if (!x.rows.length) return head + '<p class="muted">No projection has matched 4 or more numbers of any draw yet.</p>';
+    const shown = state.xAll ? x.rows : x.rows.slice(0, 8);
+    const rows = shown.map((r) =>
+      '<tr title="' + esc('Projected ' + r.picks.map(pad).join('-') + ' · matched ' + r.matched.map(pad).join(', ') + ' · ' + r.source) + '">' +
+      '<td class="num"><span class="hits h' + r.hits + '">' + r.hits + '/6</span></td>' +
+      '<td>' + esc(r.projDate) + '</td><td>' + esc(r.drawDate) + '</td>' +
+      '<td class="num">' + gapText(r.gapDays) + '</td></tr>' +
+      '<tr class="sub"><td></td><td colspan="3">' + balls(r.picks, { mini: true, actual: r.matched }) + '</td></tr>').join('');
+    return head + '<table class="xhits"><thead><tr><th>Hits</th><th>Date projected</th><th>Date of draw</th><th>Gap ±</th></tr></thead><tbody>' +
+      rows + '</tbody></table>' +
+      (x.rows.length > 8 ? '<button id="xhits-toggle" class="ghost" style="margin-top:10px;width:100%">' +
+        (state.xAll ? 'Show top 8' : 'Show all ' + x.rows.length) + '</button>' : '') +
+      (x.total > x.rows.length ? '<p class="legend">Listing the top ' + x.rows.length + ' of ' + x.total + ' (most hits, then smallest gap).</p>' : '');
   }
 
   function kpi(v, k) { return '<div class="kpi"><div class="v">' + esc(v) + '</div><div class="k">' + esc(k) + '</div></div>'; }
@@ -211,7 +301,7 @@
   async function run() {
     const token = getToken();
     if (!token) return;
-    const force = window.confirm('Ask Muse Spark to re-analyse every game even if no new results were found?\n\nOK = force re-analysis · Cancel = only games with new results');
+    const force = window.confirm('Recompute every game\'s projections even if there are no new results?\n\nOK = recompute all · Cancel = only games with new results or changed Algo settings');
     const list = $('#progress-list');
     list.innerHTML = '';
     $('#progress').classList.remove('hidden');
@@ -221,7 +311,7 @@
     for (const code of GAME_ORDER) {
       const g = state.data ? state.data.games.find((x) => x.code === code) : null;
       const li = document.createElement('li');
-      li.textContent = (g ? g.name : code) + ': fetching results, scoring, ' + (force ? 'Muse re-analysis…' : 'analysing if new…');
+      li.textContent = (g ? g.name : code) + ': fetching results, scoring, projecting…';
       list.appendChild(li);
       try {
         const r = await apiPost({ action: 'run', token: token, game: code, force: force });
@@ -229,7 +319,8 @@
         const parts = [];
         parts.push(x.newDraws && x.newDraws.length ? 'new: ' + x.newDraws.join(', ') : 'no new results');
         if (x.evaluated && x.evaluated.length) parts.push('scored ' + x.evaluated.map((e) => e.forDate + ' → ' + e.matched + '/6').join(', '));
-        if (x.projection && x.projection.picks) parts.push('next ' + x.projection.next + ': ' + x.projection.picks.map(pad).join('-') + ' (' + x.projection.source + ')');
+        if (x.projection && x.projection.picks) parts.push('next ' + x.projection.next + ': ' + x.projection.picks.map(pad).join('-') + (x.projection.reason ? ' (' + x.projection.reason + ')' : ''));
+        if (x.projection && x.projection.warnings && x.projection.warnings.length) parts.push('⚠ ' + x.projection.warnings.join(' '));
         if (x.projection && x.projection.skipped) parts.push(x.projection.skipped);
         li.textContent = (g ? g.name : code) + ' — ' + parts.join(' · ');
         li.className = 'done';
